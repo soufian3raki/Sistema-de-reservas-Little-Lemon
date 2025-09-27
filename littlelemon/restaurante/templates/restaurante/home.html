@@ -1,0 +1,327 @@
+{% extends 'restaurante/base.html' %}
+
+{% block title %}Reservar Mesa - Little Lemon{% endblock %}
+
+{% block content %}
+<!-- Hero Section -->
+<div class="hero-section">
+    <div class="container text-center">
+        <h1 class="display-4 mb-4">
+            <i class="fas fa-utensils"></i> Reserva tu Mesa
+        </h1>
+        <p class="lead">Disfruta de la mejor experiencia culinaria en Little Lemon</p>
+    </div>
+</div>
+
+<div class="container my-5">
+    <div class="row">
+        <!-- Formulario de Reserva -->
+        <div class="col-lg-6">
+            <div class="card reservation-card">
+                <div class="card-header bg-primary text-white">
+                    <h4 class="mb-0">
+                        <i class="fas fa-calendar-plus"></i> Nueva Reserva
+                    </h4>
+                </div>
+                <div class="card-body">
+                    <form id="reservaForm">
+                        {% csrf_token %}
+                        <div class="mb-3">
+                            <label for="id_nombre" class="form-label">
+                                <i class="fas fa-user"></i> Nombre Completo
+                            </label>
+                            <input type="text" class="form-control" id="id_nombre" name="nombre" 
+                                   placeholder="Ingrese su nombre completo" required>
+                        </div>
+                        
+                        <div class="mb-3">
+                            <label for="id_fecha_reserva" class="form-label">
+                                <i class="fas fa-calendar"></i> Fecha de Reserva
+                            </label>
+                            <input type="date" class="form-control" id="id_fecha_reserva" name="fecha_reserva" 
+                                   min="{{ fecha_actual }}" required>
+                        </div>
+                        
+                        <div class="mb-3">
+                            <label class="form-label">
+                                <i class="fas fa-clock"></i> Hora de Reserva
+                            </label>
+                            <div id="timeSlots" class="row g-2">
+                                <!-- Las ranuras de tiempo se cargarán dinámicamente -->
+                            </div>
+                        </div>
+                        
+                        <div class="d-grid">
+                            <button type="submit" class="btn btn-primary btn-lg">
+                                <i class="fas fa-check"></i> Confirmar Reserva
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Lista de Reservas Recientes -->
+        <div class="col-lg-6">
+            <div class="card reservation-card">
+                <div class="card-header bg-success text-white">
+                    <h4 class="mb-0">
+                        <i class="fas fa-list"></i> Reservas Recientes
+                    </h4>
+                </div>
+                <div class="card-body">
+                    <div id="reservasList">
+                        {% for reserva in reservas %}
+                        <div class="reservation-item">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <div>
+                                    <h6 class="mb-1">{{ reserva.nombre }}</h6>
+                                    <small class="text-muted">
+                                        <i class="fas fa-calendar"></i> {{ reserva.fecha_reserva|date:"d/m/Y" }}
+                                        <i class="fas fa-clock ms-2"></i> {{ reserva.ranura_reserva }}
+                                    </small>
+                                </div>
+                                <span class="badge bg-primary">{{ reserva.ranura_reserva }}</span>
+                            </div>
+                        </div>
+                        {% empty %}
+                        <p class="text-muted text-center">No hay reservas recientes</p>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Modal de Confirmación -->
+<div class="modal fade" id="confirmModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Confirmar Reserva</h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" title="Cerrar modal"></button>
+            </div>
+            <div class="modal-body">
+                <p>¿Está seguro de que desea hacer esta reserva?</p>
+                <div id="reservaDetails"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn btn-primary" id="confirmReserva">Confirmar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Alertas -->
+<div id="alertContainer" class="alert-container"></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const form = document.getElementById('reservaForm');
+    const fechaInput = document.getElementById('id_fecha_reserva');
+    const timeSlotsContainer = document.getElementById('timeSlots');
+    const confirmModal = new bootstrap.Modal(document.getElementById('confirmModal'));
+    const alertContainer = document.getElementById('alertContainer');
+    
+    // Establecer fecha actual por defecto
+    fechaInput.value = '{{ fecha_actual }}';
+    
+    // Cargar ranuras de tiempo al cambiar la fecha
+    fechaInput.addEventListener('change', function() {
+        cargarRanurasDisponibles(this.value);
+    });
+    
+    // Cargar ranuras iniciales
+    cargarRanurasDisponibles(fechaInput.value);
+    
+    // Manejar envío del formulario
+    form.addEventListener('submit', function(e) {
+        e.preventDefault();
+        mostrarConfirmacion();
+    });
+    
+    // Confirmar reserva
+    document.getElementById('confirmReserva').addEventListener('click', function() {
+        enviarReserva();
+    });
+    
+    function cargarRanurasDisponibles(fecha) {
+        if (!fecha) return;
+        
+        fetch(`/api/ranuras-disponibles/${fecha}/`)
+            .then(response => response.json())
+            .then(data => {
+                mostrarRanuras(data.ranuras_disponibles, data.ranuras_ocupadas);
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                mostrarAlerta('Error al cargar las ranuras disponibles', 'danger');
+            });
+    }
+    
+    function mostrarRanuras(disponibles, ocupadas) {
+        timeSlotsContainer.innerHTML = '';
+        
+        const ranuras = [
+            '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', 
+            '18:00', '19:00', '20:00', '21:00', '22:00'
+        ];
+        
+        ranuras.forEach(ranura => {
+            const col = document.createElement('div');
+            col.className = 'col-6 col-md-4';
+            
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'btn btn-outline-primary time-slot w-100 mb-2';
+            button.textContent = ranura;
+            button.value = ranura;
+            
+            if (ocupadas.includes(ranura)) {
+                button.classList.add('disabled');
+                button.disabled = true;
+                button.title = 'Esta hora ya está reservada';
+            } else {
+                button.classList.add('available');
+                button.addEventListener('click', function() {
+                    seleccionarRanura(this);
+                });
+            }
+            
+            col.appendChild(button);
+            timeSlotsContainer.appendChild(col);
+        });
+    }
+    
+    function seleccionarRanura(button) {
+        // Remover selección anterior
+        document.querySelectorAll('.time-slot.selected').forEach(btn => {
+            btn.classList.remove('selected');
+        });
+        
+        // Seleccionar nueva ranura
+        button.classList.add('selected');
+    }
+    
+    function mostrarConfirmacion() {
+        const nombre = document.getElementById('id_nombre').value;
+        const fecha = document.getElementById('id_fecha_reserva').value;
+        const ranuraSeleccionada = document.querySelector('.time-slot.selected');
+        
+        if (!nombre || !fecha || !ranuraSeleccionada) {
+            mostrarAlerta('Por favor, complete todos los campos', 'warning');
+            return;
+        }
+        
+        const ranura = ranuraSeleccionada.value;
+        document.getElementById('reservaDetails').innerHTML = `
+            <p><strong>Nombre:</strong> ${nombre}</p>
+            <p><strong>Fecha:</strong> ${fecha}</p>
+            <p><strong>Hora:</strong> ${ranura}</p>
+        `;
+        
+        confirmModal.show();
+    }
+    
+    function enviarReserva() {
+        const formData = new FormData(form);
+        const ranuraSeleccionada = document.querySelector('.time-slot.selected');
+        
+        if (!ranuraSeleccionada) {
+            mostrarAlerta('Por favor, seleccione una hora', 'warning');
+            return;
+        }
+        
+        formData.set('ranura_reserva', ranuraSeleccionada.value);
+        
+        const data = {
+            nombre: formData.get('nombre'),
+            fecha_reserva: formData.get('fecha_reserva'),
+            ranura_reserva: formData.get('ranura_reserva')
+        };
+        
+        fetch('/api/reservas/crear/', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value
+            },
+            body: JSON.stringify(data)
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.success) {
+                mostrarAlerta('Reserva creada exitosamente', 'success');
+                form.reset();
+                fechaInput.value = '{{ fecha_actual }}';
+                cargarRanurasDisponibles(fechaInput.value);
+                actualizarListaReservas();
+                confirmModal.hide();
+            } else {
+                mostrarAlerta(data.message || 'Error al crear la reserva', 'danger');
+            }
+        })
+        .catch(error => {
+            console.error('Error:', error);
+            mostrarAlerta('Error del servidor', 'danger');
+        });
+    }
+    
+    function actualizarListaReservas() {
+        fetch('/api/reservas/')
+            .then(response => response.json())
+            .then(data => {
+                const container = document.getElementById('reservasList');
+                container.innerHTML = '';
+                
+                if (data.reservas.length === 0) {
+                    container.innerHTML = '<p class="text-muted text-center">No hay reservas recientes</p>';
+                    return;
+                }
+                
+                data.reservas.slice(0, 10).forEach(reserva => {
+                    const item = document.createElement('div');
+                    item.className = 'reservation-item';
+                    item.innerHTML = `
+                        <div class="d-flex justify-content-between align-items-center">
+                            <div>
+                                <h6 class="mb-1">${reserva.nombre}</h6>
+                                <small class="text-muted">
+                                    <i class="fas fa-calendar"></i> ${reserva.fecha_reserva}
+                                    <i class="fas fa-clock ms-2"></i> ${reserva.ranura_reserva}
+                                </small>
+                            </div>
+                            <span class="badge bg-primary">${reserva.ranura_reserva}</span>
+                        </div>
+                    `;
+                    container.appendChild(item);
+                });
+            })
+            .catch(error => {
+                console.error('Error al actualizar lista:', error);
+            });
+    }
+    
+    function mostrarAlerta(mensaje, tipo) {
+        const alert = document.createElement('div');
+        alert.className = `alert alert-${tipo} alert-dismissible fade show`;
+        alert.innerHTML = `
+            ${mensaje}
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        `;
+        alertContainer.appendChild(alert);
+        
+        // Auto-remover después de 5 segundos
+        setTimeout(() => {
+            if (alert.parentNode) {
+                alert.parentNode.removeChild(alert);
+            }
+        }, 5000);
+    }
+});
+</script>
+{% endblock %}
